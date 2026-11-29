@@ -27,7 +27,9 @@
   .row { display:flex; gap:10px; align-items:center; }
   select, .sel { padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--btn-bg);
                  color:var(--text); font:inherit; font-size:13px; cursor:pointer; }
+  select:disabled { opacity:.5; cursor:default; }
   #modelsel { max-width:210px; }
+  #modesel { max-width:130px; }
   main { flex:1; display:grid; grid-template-columns: 230px minmax(0, 1fr) 290px; grid-template-rows: minmax(0, 1fr);
          gap:12px; padding:12px; min-height:0; min-width:0; }
   #chatcol { display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--line);
@@ -126,7 +128,7 @@
   .item { font-size:13px; padding:6px 0; border-bottom:1px solid var(--soft-line); }
   .overdue { color:var(--bad); font-weight:600; }
   .addtask { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
-  .addtask input { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:8px; font:inherit;
+  .addtask input, .addtask select { width:100%; padding:7px 8px; border:1px solid var(--line); border-radius:8px; font:inherit;
                    font-size:13px; background:var(--input-bg); color:var(--text); }
   .addtask .row > * { flex:1; min-width:0; }
   .taskrow { display:flex; align-items:flex-start; gap:2px; }
@@ -136,6 +138,24 @@
   .badge.high { background:var(--err-bg); color:var(--bad); font-weight:600; }
   .tick { color:var(--ok); }
   .tick:hover { color:var(--ok); opacity:.7; }
+  /* Project notes: a small label for the kind of note, and the inline editor */
+  .kind { display:inline-block; font-size:11px; padding:0 6px; border-radius:8px; margin-right:6px;
+          background:var(--code-bg); color:var(--muted); font-weight:600; }
+  .kind.rule { background:var(--err-bg); color:var(--bad); }
+  .kind.stack { background:var(--user); color:var(--accent); }
+  .kind.decision { background:var(--okcard-bg); color:var(--ok); }
+  .pnedit .row { margin-top:6px; }
+  /* Knowledge base: drop zone, search results, documents */
+  .dropzone { border:2px dashed var(--line); border-radius:10px; padding:12px; text-align:center; margin:8px 0;
+              display:flex; flex-direction:column; gap:6px; align-items:center; }
+  .dropzone.dragging { border-color:var(--accent); background:var(--hover); }
+  .kbresult { border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin:6px 0; font-size:12.5px;
+              cursor:pointer; }
+  .kbresult:hover { background:var(--hover); }
+  .kbresult .src { font-weight:600; word-break:break-word; }
+  .kbresult .score { color:var(--muted); font-weight:400; margin-left:6px; }
+  .kbresult .snip { white-space:pre-wrap; word-break:break-word; margin-top:3px; max-height:5.6em; overflow:hidden; }
+  .kbresult.open .snip { max-height:none; }
   /* Files panel: files grouped by folder, names cut off with ... instead of wrapping */
   .foldhead { display:flex; align-items:center; gap:6px; padding:7px 2px 4px; margin-top:6px; font-size:12px;
               font-weight:600; color:var(--muted); cursor:pointer; user-select:none;
@@ -276,6 +296,7 @@
   <div class="row">
     <strong>My AI Agent</strong>
     <select id="modelsel" title="Choose which AI model answers"></select>
+    <select id="modesel" title="Choose the agent's working style and tools"></select>
     <span id="usage" class="muted"></span>
   </div>
   <div class="row">
@@ -365,11 +386,55 @@
     </div>
 
     <div id="tab-notes" hidden>
-      <div class="addtask">
-        <input id="noteText" type="text" maxlength="300" placeholder="New note...">
-        <button id="noteAdd" class="primary">Add note</button>
+      <div class="subtabs">
+        <button id="notesViewGeneral" class="active" title="Things the agent remembers about you">General</button>
+        <button id="notesViewProjects" title="What the agent remembers about each project">Projects</button>
+        <button id="notesViewKnowledge" title="Your own documents and notes, searchable by the agent">Knowledge</button>
       </div>
-      <div id="notes" class="muted">loading...</div>
+
+      <div id="notesGeneral">
+        <div class="addtask">
+          <input id="noteText" type="text" maxlength="300" placeholder="New note...">
+          <button id="noteAdd" class="primary">Add note</button>
+        </div>
+        <div id="notes" class="muted">loading...</div>
+      </div>
+
+      <div id="notesProjects" hidden>
+        <div class="muted">What the agent remembers about each project: its stack, decisions and rules. A project's notes load when you name the project in a message or the agent works in its folder.</div>
+        <div class="runrow" style="margin-top:8px">
+          <select id="pnProject" title="Choose a project"></select>
+          <button id="pnRefresh" class="small">Refresh</button>
+        </div>
+        <div class="addtask">
+          <select id="pnKind" title="What kind of note this is"></select>
+          <input id="pnText" type="text" maxlength="300" placeholder="For example: Never change the images">
+          <button id="pnAdd" class="primary">Add note</button>
+        </div>
+        <div id="pnList" class="muted">loading...</div>
+      </div>
+
+      <div id="notesKnowledge" hidden>
+        <div class="muted">Your own documents and notes. Ask the agent about them and it answers from them, naming the file and page. The search runs on your computer and costs no model quota.</div>
+        <div id="kbStats" class="histstats" style="margin-top:6px"></div>
+        <div id="kbDrop" class="dropzone">
+          <div>Drop files here</div>
+          <div class="muted">PDF, Word, Excel, PowerPoint, text</div>
+          <button id="kbAddFiles" class="small">Choose files...</button>
+          <input type="file" id="kbFileInput" multiple hidden accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.toml,.ini,.log,.py,.js,.ts,.jsx,.tsx,.html,.htm,.css,.php,.sql,.java,.c,.cpp,.h,.cs,.go,.rs,.rb,.kt,.swift">
+        </div>
+        <div id="kbBusy" class="panelmsg" hidden></div>
+        <h3>Add a note</h3>
+        <input id="kbTitle" class="searchbox" type="text" maxlength="80" placeholder="Title (for example: School fees)">
+        <div class="muted" style="margin:-4px 0 6px">Using the same title again replaces the older note.</div>
+        <textarea id="kbText" class="field" rows="4" maxlength="60000" placeholder="Write or paste the text..."></textarea>
+        <button id="kbAddText" class="primary small">Add to knowledge</button>
+        <h3 style="margin-top:14px">Try a search</h3>
+        <input id="kbSearch" class="searchbox" type="search" placeholder="A few keywords..." maxlength="200">
+        <div id="kbResults"></div>
+        <h3 style="margin-top:14px">Documents</h3>
+        <div id="kbDocs" class="muted">loading...</div>
+      </div>
     </div>
 
     <div id="tab-files" hidden>
@@ -460,7 +525,7 @@
       <div class="muted" id="fallbackInfo" style="margin-top:8px"></div>
       <hr>
       <h3>Backup</h3>
-      <div class="muted">Saves your chats, tasks, notes, settings and created files in one zip file.</div>
+      <div class="muted">Saves your chats, tasks, notes, project notes, knowledge base, settings and created files in one zip file.</div>
       <div class="row" style="margin-top:8px">
         <button id="backupBtn" class="small">Download backup</button>
         <button id="restoreBtn" class="small">Restore...</button>
@@ -502,23 +567,45 @@ let searchTimer = null;
 let savedTimer = null;
 let filesTimer = null;
 let panelTimer = null;
+let kbSearchTimer = null;
 let voiceState = "";  // "", "listening" or "transcribing"
 let currentTab = "tasks";
 let routingState = null, modelNames = [];
+const modeState = { current: "general", list: [] };
 const runState = { project: "", after: 0, timer: null, projects: [], running: false, url: "" };
 const gitState = { project: "", data: null, msgTouched: false };
 const hist = { view: "files", path: "" };  // Files tab: the file list, or the history of saved versions
+const nv = { view: "general" };  // Notes tab: general notes, project notes or the knowledge base
+const pn = { project: "", projects: [], kinds: ["stack", "decision", "rule", "note"] };
+const kb = { maxFileMb: 10, uploading: false };
 const collapsedFolders = new Set();  // folders closed in the Files panel
 const MAX_UPLOAD = 10 * 1024 * 1024;
 const INSTR_MAX = 1500;
 const TABS = ["tasks", "notes", "files", "run", "git", "usage", "settings"];
+const NOTES_VIEWS = ["general", "projects", "knowledge"];
 const RUN_LOG_MAX_CHARS = 60000;
+const KIND_LABELS = { stack: "Stack", decision: "Decision", rule: "Rule", note: "Note" };
+const KIND_HINTS = {
+  stack: "For example: Uses React and Tailwind",
+  decision: "For example: Chose Flask instead of Django",
+  rule: "For example: Never change the images",
+  note: "Anything else worth remembering"
+};
+// Files the knowledge base can read (the server checks again).
+const KNOWLEDGE_EXTS = ["pdf", "docx", "xlsx", "pptx", "txt", "md", "csv", "tsv", "json", "xml", "yaml", "yml",
+  "toml", "ini", "log", "py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "php", "sql", "java", "c", "cpp",
+  "h", "cs", "go", "rs", "rb", "kt", "swift"];
 // The line the agent puts before the changed lines of an overwrite (must match DIFF_MARKER in agent.py).
 const DIFF_MARKER = "Changes (only the changed lines are shown, + added, - removed):";
 // A paste longer than this becomes a "PASTED" card instead of filling the message box.
 const PASTE_MIN_CHARS = 1500, PASTE_MIN_LINES = 25;
 const CODE_HINT_RE = /[{};=<>]|\bimport\b|\bdef\b|\bfunction\b/;
 const KEYWORD_RE = /\b(import|from|def|class|return|const|let|var|function|async|await|public|private|static|void|SELECT)\b/g;
+
+try {
+  const savedView = localStorage.getItem("notesview");
+  if (NOTES_VIEWS.indexOf(savedView) >= 0) nv.view = savedView;
+} catch (e) {}
 
 // ---------- theme ----------
 function applyTheme() {
@@ -1223,6 +1310,7 @@ function setStatus() {
   else statusEl.textContent = "";
   sendBtn.disabled = busy || uploading > 0;
   stopBtn.hidden = !busy;
+  $("modesel").disabled = busy;  // the mode cannot change while the agent is working
 }
 
 // ---------- chat list, search, pin, rename, export ----------
@@ -1414,7 +1502,7 @@ $("logout").onclick = async function () {
   location.href = "/login";
 };
 
-// ---------- models, routing and usage line ----------
+// ---------- models, mode, routing and usage line ----------
 // Select the option with this value; add it first if the list does not have it (a model typed in .env).
 function setSelectValue(sel, value) {
   if (!value) return;
@@ -1465,6 +1553,47 @@ $("modelsel").onchange = async function () {
   } catch (e) {
     showNotice(e.message);
     loadModels();
+  }
+};
+
+function updateModeTitle() {
+  const m = modeState.list.find(function (x) { return x.id === modeState.current; });
+  $("modesel").title = m ? "Mode: " + m.label + ". " + m.description
+                         : "Choose the agent's working style and tools";
+}
+
+// The Mode menu: rebuilt only when the list of modes changes, so an open menu is not disturbed.
+function fillModes(list, current) {
+  const sel = $("modesel");
+  const ids = list.map(function (m) { return m.id; }).join(",");
+  const oldIds = modeState.list.map(function (m) { return m.id; }).join(",");
+  if (ids !== oldIds || !sel.options.length) {
+    sel.innerHTML = "";
+    list.forEach(function (m) {
+      const o = document.createElement("option");
+      o.value = m.id;
+      o.textContent = m.label;
+      o.title = m.description;
+      sel.appendChild(o);
+    });
+  }
+  modeState.list = list;
+  modeState.current = current;
+  if (document.activeElement !== sel) sel.value = current;
+  updateModeTitle();
+}
+
+$("modesel").onchange = async function () {
+  const wanted = $("modesel").value;
+  try {
+    const r = await api("/api/mode", { method: "POST", body: JSON.stringify({ mode: wanted }) });
+    modeState.current = wanted;
+    updateModeTitle();
+    const m = modeState.list.find(function (x) { return x.id === wanted; });
+    if (!r.unchanged) showNotice("Mode changed to " + (m ? m.label : wanted) + ". The chat continues from a short summary.");
+  } catch (e) {
+    showNotice(e.message);
+    $("modesel").value = modeState.current;  // the change was refused
   }
 };
 
@@ -1616,6 +1745,7 @@ async function loadState() {
     updateGreeting();
     $("webwrap").hidden = !s.web_search;
     $("logout").hidden = !s.login_on;
+    if (s.modes && s.modes.length) fillModes(s.modes, s.mode || "general");
     $("usage").textContent = "Today: " + s.usage.requests + (s.usage.requests === 1 ? " request" : " requests") +
       (s.usage.images ? " \u00b7 " + s.usage.images + (s.usage.images === 1 ? " picture" : " pictures") : "") +
       (s.usage.fallbacks ? " \u00b7 switched model " + s.usage.fallbacks + (s.usage.fallbacks === 1 ? " time" : " times") : "");
@@ -1632,6 +1762,7 @@ async function loadState() {
         ? "Sign-in: you are asked for your username and password every time the server starts. Change them by running: python server.py --set-login."
         : "Sign-in is off (REQUIRE_LOGIN=false in .env).") +
       " The model you pick at the top is remembered and wins over GEMINI_MODEL in .env." +
+      " The Mode menu at the top changes the agent's working style and which tools it may use." +
       " Voice input records on your computer and sends the recording to Gemini (using your API key) to turn it into text." +
       " For a morning notification run: python reminder.py --install 08:00";
     renderTasks(s);
@@ -1748,7 +1879,7 @@ $("restoreFile").onchange = async function () {
   const file = $("restoreFile").files[0];
   $("restoreFile").value = "";
   if (!file) return;
-  if (!confirm("Restore from \"" + file.name + "\"?\n\nThis replaces your tasks, notes and settings with the ones in the backup, and adds (or overwrites) the chats and files it contains.")) return;
+  if (!confirm("Restore from \"" + file.name + "\"?\n\nThis replaces your tasks, notes, project notes, knowledge base and settings with the ones in the backup, and adds (or overwrites) the chats and files it contains.")) return;
   try {
     const res = await fetch("/api/restore", {
       method: "POST",
@@ -1766,6 +1897,442 @@ $("restoreFile").onchange = async function () {
   }
 };
 
+// ---------- notes tab: general notes, project notes, knowledge base ----------
+function capital(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+function setNotesView(view) {
+  if (NOTES_VIEWS.indexOf(view) < 0) view = "general";
+  nv.view = view;
+  NOTES_VIEWS.forEach(function (v) {
+    $("notes" + capital(v)).hidden = v !== view;
+    $("notesView" + capital(v)).classList.toggle("active", v === view);
+  });
+  try { localStorage.setItem("notesview", view); } catch (e) {}
+  if (view === "projects") loadProjectNotes();
+  if (view === "knowledge") loadKnowledge();
+}
+NOTES_VIEWS.forEach(function (v) { $("notesView" + capital(v)).onclick = function () { setNotesView(v); }; });
+
+// ----- project notes -----
+function fillKindSelect(sel, selected) {
+  sel.innerHTML = "";
+  pn.kinds.forEach(function (k) {
+    const o = document.createElement("option");
+    o.value = k;
+    o.textContent = KIND_LABELS[k] || k;
+    sel.appendChild(o);
+  });
+  if (selected && pn.kinds.indexOf(selected) >= 0) sel.value = selected;
+}
+
+function updatePnAdd() {
+  const p = pn.projects.find(function (x) { return x.name === pn.project; });
+  const ok = !!(p && p.exists);
+  $("pnAdd").disabled = !ok;
+  $("pnText").disabled = !ok;
+  $("pnKind").disabled = !ok;
+  $("pnText").placeholder = ok ? (KIND_HINTS[$("pnKind").value] || KIND_HINTS.note)
+                               : (p ? "This project folder no longer exists, so notes cannot be added." : "No project selected");
+}
+$("pnKind").onchange = updatePnAdd;
+
+async function loadProjectNotes() {
+  const list = $("pnList");
+  try {
+    const d = await api("/api/projectnotes");
+    pn.projects = d.projects || [];
+    if (d.kinds && d.kinds.length) pn.kinds = d.kinds;
+    const sel = $("pnProject");
+    const keep = pn.project;
+    sel.innerHTML = "";
+    pn.projects.forEach(function (p) {
+      const o = document.createElement("option");
+      o.value = p.name;
+      o.textContent = p.name + (p.count ? "  (" + p.count + ")" : "") + (p.exists ? "" : "  (folder missing)");
+      sel.appendChild(o);
+    });
+    fillKindSelect($("pnKind"), $("pnKind").value);
+    if (!pn.projects.length) {
+      pn.project = "";
+      list.className = "muted";
+      list.textContent = "No project folders yet. Ask the agent to build a project, or create a folder inside the workspace.";
+      updatePnAdd();
+      return;
+    }
+    const names = pn.projects.map(function (p) { return p.name; });
+    let pick = names.indexOf(keep) >= 0 ? keep : null;
+    if (!pick) {
+      const withNotes = pn.projects.find(function (p) { return p.count > 0 && p.exists; });
+      pick = (withNotes || pn.projects[0]).name;
+    }
+    sel.value = pick;
+    pn.project = pick;
+    updatePnAdd();
+    loadProjectNoteList();
+  } catch (e) {
+    list.className = "muted";
+    list.textContent = "Could not load the project notes: " + e.message;
+  }
+}
+
+async function loadProjectNoteList() {
+  const name = pn.project;
+  const list = $("pnList");
+  if (!name) return;
+  try {
+    const d = await api("/api/projectnotes/" + encodeURIComponent(name));
+    if (name !== pn.project) return;  // another project was chosen while loading
+    renderProjectNotes(name, d.notes || []);
+  } catch (e) {
+    list.className = "muted";
+    list.textContent = "Could not load the notes: " + e.message;
+  }
+}
+
+function renderProjectNotes(name, notes) {
+  const list = $("pnList");
+  list.innerHTML = "";
+  if (!notes.length) {
+    list.className = "muted";
+    list.textContent = "No notes for this project yet. Add its stack, decisions and rules, or ask the agent to remember them.";
+    return;
+  }
+  list.className = "";
+  const order = pn.kinds;
+  notes.slice().sort(function (a, b) {
+    const ka = order.indexOf(a.kind), kb2 = order.indexOf(b.kind);
+    return (ka < 0 ? 9 : ka) - (kb2 < 0 ? 9 : kb2) || a.id - b.id;
+  }).forEach(function (n) {
+    const row = document.createElement("div");
+    row.className = "item taskrow";
+    const label = document.createElement("div");
+    label.className = "tasklabel";
+    const kind = document.createElement("span");
+    kind.className = "kind " + n.kind;
+    kind.textContent = KIND_LABELS[n.kind] || n.kind;
+    label.appendChild(kind);
+    label.appendChild(document.createTextNode(n.text));
+    if (n.saved) {
+      const when = document.createElement("span");
+      when.className = "notedate";
+      when.textContent = "Saved " + n.saved;
+      label.appendChild(when);
+    }
+    const edit = document.createElement("button");
+    edit.className = "iconbtn editbtn";
+    edit.title = "Edit this note";
+    edit.textContent = "\u270E";
+    edit.onclick = function () { startProjectNoteEdit(row, name, n); };
+    const del = document.createElement("button");
+    del.className = "iconbtn";
+    del.title = "Delete this note";
+    del.textContent = "\u00d7";
+    del.onclick = async function () {
+      if (!confirm("Delete this note?\n\n" + n.text)) return;
+      try {
+        await api("/api/projectnotes/" + encodeURIComponent(name) + "/" + n.id, { method: "DELETE" });
+        panelNotice("Note deleted.", "ok");
+        loadProjectNotes();
+      } catch (e) { panelNotice(e.message, "error"); }
+    };
+    row.appendChild(label);
+    row.appendChild(edit);
+    row.appendChild(del);
+    list.appendChild(row);
+  });
+}
+
+function startProjectNoteEdit(row, name, n) {
+  row.innerHTML = "";
+  row.className = "item pnedit";
+  const kind = document.createElement("select");
+  kind.className = "field";
+  fillKindSelect(kind, n.kind);
+  const text = document.createElement("input");
+  text.type = "text";
+  text.className = "field";
+  text.maxLength = 300;
+  text.value = n.text;
+  const bar = document.createElement("div");
+  bar.className = "row";
+  const save = document.createElement("button");
+  save.className = "primary small";
+  save.textContent = "Save";
+  const cancel = document.createElement("button");
+  cancel.className = "small";
+  cancel.textContent = "Cancel";
+  bar.appendChild(save);
+  bar.appendChild(cancel);
+  row.appendChild(kind);
+  row.appendChild(text);
+  row.appendChild(bar);
+  text.focus();
+  const doSave = async function () {
+    const value = text.value.trim();
+    if (!value) { panelNotice("The note cannot be empty.", "error"); return; }
+    save.disabled = true;
+    try {
+      await api("/api/projectnotes/" + encodeURIComponent(name) + "/" + n.id, {
+        method: "PUT", body: JSON.stringify({ text: value, kind: kind.value }) });
+      panelNotice("Note updated.", "ok");
+      loadProjectNotes();
+    } catch (e) {
+      panelNotice(e.message, "error");
+      save.disabled = false;
+    }
+  };
+  save.onclick = doSave;
+  cancel.onclick = loadProjectNoteList;
+  text.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); doSave(); }
+    else if (e.key === "Escape") { e.preventDefault(); loadProjectNoteList(); }
+  });
+}
+
+$("pnProject").onchange = function () {
+  pn.project = $("pnProject").value;
+  updatePnAdd();
+  loadProjectNoteList();
+};
+$("pnRefresh").onclick = loadProjectNotes;
+
+async function addProjectNote() {
+  const name = pn.project;
+  const text = $("pnText").value.trim();
+  if (!name) return;
+  if (!text) { panelNotice("Type the note first.", "error"); $("pnText").focus(); return; }
+  const btn = $("pnAdd");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/projectnotes/" + encodeURIComponent(name), {
+      method: "POST", body: JSON.stringify({ text: text, kind: $("pnKind").value }) });
+    if (r.status === "already saved") {
+      panelNotice("That note is already saved.", "error");
+    } else {
+      $("pnText").value = "";
+      panelNotice("Note added.", "ok");
+      loadProjectNotes();
+    }
+  } catch (e) {
+    panelNotice(e.message, "error");
+  }
+  updatePnAdd();
+  $("pnText").focus();
+}
+$("pnAdd").onclick = addProjectNote;
+$("pnText").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") { e.preventDefault(); addProjectNote(); }
+});
+
+// ----- knowledge base -----
+function stampTitle() {
+  const d = new Date();
+  const p = function (n) { return String(n).padStart(2, "0"); };
+  return "note " + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+         p(d.getHours()) + "-" + p(d.getMinutes()) + "-" + p(d.getSeconds());
+}
+
+function showKbBusy(text) {
+  const el = $("kbBusy");
+  el.textContent = text;
+  el.hidden = false;
+}
+
+function hideKbBusy() {
+  $("kbBusy").hidden = true;
+}
+
+async function loadKnowledge() {
+  try {
+    const d = await api("/api/knowledge");
+    kb.maxFileMb = (d.limits && d.limits.max_file_mb) || 10;
+    renderKnowledge(d);
+  } catch (e) {
+    $("kbDocs").className = "muted";
+    $("kbDocs").textContent = "Could not load the knowledge base: " + e.message;
+  }
+}
+
+function renderKnowledge(d) {
+  const st = d.stats || { documents: 0, chunks: 0, chars: 0 };
+  $("kbStats").textContent = st.documents + " of " + ((d.limits && d.limits.max_docs) || 100) + " documents \u00b7 " +
+    st.chunks + " passages \u00b7 about " + Math.round(st.chars / 1000) + "k characters.";
+  const box = $("kbDocs");
+  box.innerHTML = "";
+  if (!d.documents.length) {
+    box.className = "muted";
+    box.textContent = "Nothing here yet. Drop in a PDF, a Word file or some notes, then ask the agent a question about them.";
+    return;
+  }
+  box.className = "";
+  d.documents.forEach(function (doc) {
+    const row = document.createElement("div");
+    row.className = "fileitem";
+    const icon = document.createElement("span");
+    icon.className = "fileicon";
+    icon.textContent = fileIcon(doc.name);
+    const label = document.createElement("div");
+    label.className = "filelabel";
+    const name = document.createElement("div");
+    name.className = "filename";
+    name.textContent = doc.name;
+    name.title = doc.name;
+    const meta = document.createElement("div");
+    meta.className = "filemeta";
+    meta.textContent = doc.chunks + " passages" + (doc.pages ? " \u00b7 " + doc.pages + " pages" : "") +
+      " \u00b7 " + formatSize(doc.size) + " \u00b7 " + formatWhen(doc.added) + (doc.truncated ? " \u00b7 cut off (very long)" : "");
+    meta.title = meta.textContent;
+    label.appendChild(name);
+    label.appendChild(meta);
+    const del = document.createElement("button");
+    del.className = "iconbtn";
+    del.title = "Remove from the knowledge base";
+    del.textContent = "\u00d7";
+    del.onclick = async function () {
+      if (!confirm("Remove \"" + doc.name + "\" from the knowledge base?\n\nOnly the text kept here is removed. Your original file is not touched.")) return;
+      try {
+        await api("/api/knowledge/" + encodeURIComponent(doc.id), { method: "DELETE" });
+        panelNotice("Removed.", "ok");
+        loadKnowledge();
+        kbRunSearch();
+      } catch (e) { panelNotice(e.message, "error"); }
+    };
+    row.appendChild(icon);
+    row.appendChild(label);
+    row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+
+async function kbUploadFiles(fileList) {
+  const files = Array.prototype.slice.call(fileList || []);
+  if (!files.length) return;
+  if (kb.uploading) { panelNotice("Wait for the files being added to finish first.", "error"); return; }
+  kb.uploading = true;
+  let added = 0;
+  const failed = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (f.size === 0) { failed.push(f.name + ": the file is empty"); continue; }
+    if (f.size > kb.maxFileMb * 1048576) { failed.push(f.name + ": too big (limit " + kb.maxFileMb + " MB)"); continue; }
+    showKbBusy("Adding " + f.name + " (" + (i + 1) + " of " + files.length + "). Reading a long document can take a moment.");
+    try {
+      const res = await fetch("/api/knowledge/upload", {
+        method: "POST",
+        headers: { "X-Session-Token": TOKEN, "X-Filename": encodeURIComponent(f.name),
+                   "Content-Type": "application/octet-stream" },
+        body: f,
+      });
+      let data = {};
+      try { data = await res.json(); } catch (e) {}
+      if (res.status === 401) { location.href = "/login"; return; }
+      if (!res.ok) {
+        if (res.status === 403) fatal = "Session expired. Reload this page.";
+        throw new Error(data.error || ("HTTP " + res.status));
+      }
+      added++;
+    } catch (e) {
+      failed.push(f.name + ": " + e.message);
+    }
+  }
+  kb.uploading = false;
+  hideKbBusy();
+  if (failed.length) panelNotice((added ? "Added " + added + ". " : "") + "Could not add: " + failed.join("; "), "error");
+  else panelNotice("Added " + added + (added === 1 ? " file." : " files."), "ok");
+  loadKnowledge();
+  kbRunSearch();
+}
+
+$("kbAddFiles").onclick = function () { $("kbFileInput").click(); };
+$("kbFileInput").onchange = function () {
+  const files = $("kbFileInput").files;
+  kbUploadFiles(files);
+  $("kbFileInput").value = "";
+};
+
+// drag and drop onto the drop zone
+(function () {
+  const zone = $("kbDrop");
+  function dragFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") !== -1; }
+  ["dragenter", "dragover"].forEach(function (name) {
+    zone.addEventListener(name, function (e) { if (dragFiles(e)) { e.preventDefault(); zone.classList.add("dragging"); } });
+  });
+  zone.addEventListener("dragleave", function () { zone.classList.remove("dragging"); });
+  zone.addEventListener("drop", function (e) {
+    zone.classList.remove("dragging");
+    if (e.dataTransfer && e.dataTransfer.files.length) {
+      e.preventDefault();
+      kbUploadFiles(e.dataTransfer.files);
+    }
+  });
+})();
+
+$("kbAddText").onclick = async function () {
+  const title = $("kbTitle").value.trim();
+  const text = $("kbText").value.trim();
+  if (!text) { panelNotice("Write the note first.", "error"); $("kbText").focus(); return; }
+  const btn = $("kbAddText");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/knowledge/text", { method: "POST", body: JSON.stringify({ title: title || stampTitle(), text: text }) });
+    $("kbTitle").value = "";
+    $("kbText").value = "";
+    panelNotice("Added \"" + r.name + "\" (" + r.chunks + (r.chunks === 1 ? " passage" : " passages") + ").", "ok");
+    loadKnowledge();
+    kbRunSearch();
+  } catch (e) {
+    panelNotice(e.message, "error");
+  }
+  btn.disabled = false;
+};
+
+async function kbRunSearch() {
+  const q = $("kbSearch").value.trim();
+  const box = $("kbResults");
+  if (q.length < 2) { box.innerHTML = ""; return; }
+  try {
+    const d = await api("/api/knowledge/search?q=" + encodeURIComponent(q) + "&count=5");
+    if (q !== $("kbSearch").value.trim()) return;  // a newer search follows
+    box.innerHTML = "";
+    if (!d.results.length) {
+      const none = document.createElement("div");
+      none.className = "muted";
+      none.textContent = "Nothing matched. The search matches words, not meaning: try other words that the document itself uses.";
+      box.appendChild(none);
+      return;
+    }
+    d.results.forEach(function (r) {
+      const card = document.createElement("div");
+      card.className = "kbresult";
+      card.title = "Click to show or hide the whole passage";
+      const src = document.createElement("div");
+      src.className = "src";
+      src.textContent = r.source;
+      const score = document.createElement("span");
+      score.className = "score";
+      score.textContent = "score " + r.score;
+      src.appendChild(score);
+      const snip = document.createElement("div");
+      snip.className = "snip";
+      snip.textContent = r.text;
+      card.appendChild(src);
+      card.appendChild(snip);
+      card.onclick = function () { card.classList.toggle("open"); };
+      box.appendChild(card);
+    });
+  } catch (e) {
+    box.innerHTML = "";
+    const err = document.createElement("div");
+    err.className = "muted";
+    err.textContent = "Search failed: " + e.message;
+    box.appendChild(err);
+  }
+}
+$("kbSearch").addEventListener("input", function () {
+  clearTimeout(kbSearchTimer);
+  kbSearchTimer = setTimeout(kbRunSearch, 300);
+});
+
 // ---------- files panel and preview ----------
 function fileIcon(name) {
   const ext = (name.indexOf(".") >= 0 ? name.split(".").pop() : "").toLowerCase();
@@ -1773,6 +2340,24 @@ function fileIcon(name) {
   if (["py", "js", "ts", "jsx", "tsx", "html", "htm", "css", "php", "sql", "json", "java", "c", "cpp", "h",
        "cs", "go", "rs", "rb", "kt", "swift", "xml", "yaml", "yml", "toml", "ini"].indexOf(ext) >= 0) return "\uD83D\uDCDD";
   return "\uD83D\uDCC4";
+}
+
+function canAddToKnowledge(name) {
+  const ext = (name.indexOf(".") >= 0 ? name.split(".").pop() : "").toLowerCase();
+  return KNOWLEDGE_EXTS.indexOf(ext) >= 0;
+}
+
+async function addFileToKnowledge(f, btn) {
+  btn.disabled = true;
+  panelNotice("Adding " + f.name + " to the knowledge base. Reading it can take a moment.");
+  try {
+    const r = await api("/api/knowledge/file", { method: "POST", body: JSON.stringify({ path: f.path }) });
+    panelNotice("Added " + r.name + " to the knowledge base (" + r.chunks + (r.chunks === 1 ? " passage" : " passages") +
+                (r.pages ? ", " + r.pages + " pages" : "") + ").", "ok");
+  } catch (e) {
+    panelNotice(e.message, "error");
+  }
+  btn.disabled = false;
 }
 
 function fileRow(f) {
@@ -1797,6 +2382,14 @@ function fileRow(f) {
   view.title = "Preview";
   view.textContent = "\uD83D\uDC41";
   view.onclick = function () { openPreview(f); };
+  let know = null;
+  if (canAddToKnowledge(f.name)) {
+    know = document.createElement("button");
+    know.className = "iconbtn viewbtn";
+    know.title = "Add to the knowledge base";
+    know.textContent = "\uD83D\uDCDA";
+    know.onclick = function () { addFileToKnowledge(f, know); };
+  }
   const dl = document.createElement("button");
   dl.className = "iconbtn viewbtn";
   dl.title = "Download";
@@ -1817,6 +2410,7 @@ function fileRow(f) {
   row.appendChild(icon);
   row.appendChild(label);
   row.appendChild(view);
+  if (know) row.appendChild(know);
   row.appendChild(dl);
   row.appendChild(del);
   return row;
@@ -2691,6 +3285,7 @@ function showTab(name) {
     $("tabbtn-" + t).classList.toggle("active", t === name);
   });
   try { localStorage.setItem("tab", name); } catch (e) {}
+  if (name === "notes") setNotesView(nv.view);
   if (name === "files") { if (hist.view === "history") loadHistory(); else loadFiles(); }
   if (name === "usage") loadUsage();
   if (name === "settings") applyRouting();
@@ -2718,6 +3313,10 @@ async function poll() {
         if (!$("tab-files").hidden) { if (hist.view === "history") loadHistory(); else loadFiles(); }
         if (!$("tab-usage").hidden) loadUsage();
         if (!$("tab-git").hidden) loadGit();
+        if (!$("tab-notes").hidden) {  // the agent may have saved a project note or added a document
+          if (nv.view === "projects") loadProjectNotes();
+          if (nv.view === "knowledge") loadKnowledge();
+        }
       }
       lastBusy = busy;
       updateEditButton();

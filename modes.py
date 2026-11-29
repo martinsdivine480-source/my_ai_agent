@@ -1,6 +1,9 @@
 """Modes: a working style for the agent. Each mode has its own instructions and its own set of tools.
 "General" is the normal agent with every tool. The tool limit is enforced in code (agent.py refuses
-a tool that the current mode does not include), not just requested in the instructions."""
+a tool that the current mode does not include), not just requested in the instructions.
+
+Requests that arrive from the phone (Telegram) use a separate, smaller set of tools (PHONE_TOOLS) whatever
+the mode is: server.py switches REMOTE on while it answers such a request."""
 
 DEFAULT_MODE = "general"
 
@@ -11,6 +14,18 @@ _COMMON = frozenset({
     "knowledge_search", "knowledge_list", "knowledge_add",
     "add_task", "list_tasks", "complete_task", "delete_task",
 })
+
+# What the agent may do for a request that comes from the phone. Nothing here needs your approval at the
+# computer (an approval cannot be answered from the phone), writes files, runs code or reads the database.
+PHONE_TOOLS = frozenset({
+    "get_current_time", "list_files", "read_file", "fetch_url", "calculate",
+    "remember", "project_remember",
+    "knowledge_search", "knowledge_list",
+    "add_task", "list_tasks", "complete_task",
+})
+
+# True only while server.py answers a request that came from the phone.
+REMOTE = {"on": False}
 
 MODES = {
     "general": {
@@ -73,6 +88,8 @@ MODES = {
 
 
 def allows(mode_id: str, tool_name: str) -> bool:
+    if REMOTE["on"]:  # a request from the phone: only the phone tools, whatever the mode is
+        return tool_name in PHONE_TOOLS
     spec = MODES.get(mode_id) or MODES[DEFAULT_MODE]
     tools = spec["tools"]
     return tools is None or tool_name in tools

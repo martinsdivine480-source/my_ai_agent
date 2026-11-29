@@ -1,0 +1,220 @@
+import os
+import time
+import datetime
+import sqlite3
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
+# Optional win32 for active window title
+try:
+    import win32gui
+    import win32process
+except ImportError:
+    win32gui = None
+    win32process = None
+
+DB_PATH = "system_monitor.db"
+
+class SystemMonitorApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Elder's Advanced System Activity & Security Monitor")
+        self.root.geometry("1000x650")
+        
+        self.init_db()
+        self.is_monitoring = True
+        self.alert_threshold_cpu = 80.0
+        self.alert_threshold_mem = 85.0
+        
+        # Style
+        style = ttk.Style()
+        style.theme_use("clam")
+        
+        # UI Header
+        title_lbl = tk.Label(root, text="Advanced System Monitor & Security Camera Suite", font=("Arial", 16, "bold"), fg="#1e293b")
+        title_lbl.pack(pady=10)
+        
+        # Tabs
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        # Tab 1: Active Processes
+        self.proc_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.proc_frame, text="Active Processes")
+        
+        self.proc_tree = ttk.Treeview(self.proc_frame, columns=("pid", "name", "cpu", "memory", "time"), show="headings")
+        self.proc_tree.heading("pid", text="PID")
+        self.proc_tree.heading("name", text="Process Name")
+        self.proc_tree.heading("cpu", text="CPU %")
+        self.proc_tree.heading("memory", text="Memory %")
+        self.proc_tree.heading("time", text="Start Time")
+        self.proc_tree.pack(fill=tk.BOTH, expand=True, side=tk.LEFT)
+        
+        proc_scroll = ttk.Scrollbar(self.proc_frame, orient=tk.VERTICAL, command=self.proc_tree.yview)
+        proc_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.proc_tree.configure(yscrollcommand=proc_scroll.set)
+        
+        # Tab 2: Activity Logs & Active Windows
+        self.log_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.log_frame, text="Activity & Window Logs")
+        
+        self.log_tree = ttk.Treeview(self.log_frame, columns=("id", "timestamp", "activity", "details"), show="headings")
+        self.log_tree.heading("id", text="ID")
+        self.log_tree.heading("timestamp", text="Timestamp")
+        self.log_tree.heading("activity", text="Event Type")
+        self.log_tree.heading("details", text="Details / Active Window")
+        self.log_tree.pack(fill=tk.BOTH, expand=True, side=tk.LEFT)
+        
+        log_scroll = ttk.Scrollbar(self.log_frame, orient=tk.VERTICAL, command=self.log_tree.yview)
+        log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.log_tree.configure(yscrollcommand=log_scroll.set)
+
+        # Tab 3: Security & Alerts Config
+        self.cfg_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.cfg_frame, text="Security Settings")
+        
+        cfg_inner = ttk.LabelFrame(self.cfg_frame, text="Alert Thresholds & Camera Simulation", padding=20)
+        cfg_inner.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        ttk.Label(cfg_inner, text="CPU Alert Threshold (%):", font=("Arial", 11)).grid(row=0, column=0, sticky=tk.W, pady=10)
+        self.cpu_spin = ttk.Spinbox(cfg_inner, from_=50, to=100, width=10)
+        self.cpu_spin.set(80)
+        self.cpu_spin.grid(row=0, column=1, sticky=tk.W, pady=10)
+        
+        ttk.Label(cfg_inner, text="Memory Alert Threshold (%):", font=("Arial", 11)).grid(row=1, column=0, sticky=tk.W, pady=10)
+        self.mem_spin = ttk.Spinbox(cfg_inner, from_=50, to=100, width=10)
+        self.mem_spin.set(85)
+        self.mem_spin.grid(row=1, column=1, sticky=tk.W, pady=10)
+        
+        save_cfg_btn = ttk.Button(cfg_inner, text="Save Settings", command=self.save_settings)
+        save_cfg_btn.grid(row=2, column=0, columnspan=2, pady=20)
+        
+        # Controls footer
+        ctrl_frame = ttk.Frame(root)
+        ctrl_frame.pack(fill=tk.X, padx=10, pady=10)
+        
+        refresh_btn = ttk.Button(ctrl_frame, text="Refresh Now", command=self.refresh_data)
+        refresh_btn.pack(side=tk.LEFT, padx=5)
+        
+        cam_btn = ttk.Button(ctrl_frame, text="Simulate Security Snapshot", command=self.simulate_camera)
+        cam_btn.pack(side=tk.LEFT, padx=5)
+        
+        self.status_var = tk.StringVar(value="Status: Monitoring Active & Protecting System")
+        status_lbl = tk.Label(ctrl_frame, textvariable=self.status_var, fg="green", font=("Arial", 10, "bold"))
+        status_lbl.pack(side=tk.RIGHT, padx=5)
+        
+        # Start background worker
+        self.refresh_data()
+        self.thread = threading.Thread(target=self.background_monitor, daemon=True)
+        self.thread.start()
+
+    def init_db(self):
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS activity_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT,
+                activity TEXT,
+                details TEXT
+            )
+        ''')
+        conn.commit()
+        conn.close()
+
+    def log_activity(self, activity, details):
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("INSERT INTO activity_logs (timestamp, activity, details) VALUES (?, ?, ?)",
+                       (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), activity, details))
+        conn.commit()
+        conn.close()
+
+    def refresh_data(self):
+        for item in self.proc_tree.get_children():
+            self.proc_tree.delete(item)
+            
+        if psutil:
+            try:
+                for p in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent', 'create_time']):
+                    try:
+                        info = p.info
+                        create_time = datetime.datetime.fromtimestamp(info['create_time']).strftime("%H:%M:%S") if info['create_time'] else ""
+                        self.proc_tree.insert("", tk.END, values=(
+                            info['pid'],
+                            info['name'],
+                            f"{info['cpu_percent'] or 0.0:.1f}%",
+                            f"{info['memory_percent'] or 0.0:.1f}%",
+                            create_time
+                        ))
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+            except Exception:
+                pass
+        
+        for item in self.log_tree.get_children():
+            self.log_tree.delete(item)
+            
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, timestamp, activity, details FROM activity_logs ORDER BY id DESC LIMIT 150")
+        for row in cursor.fetchall():
+            self.log_tree.insert("", tk.END, values=row)
+        conn.close()
+
+    def background_monitor(self):
+        self.log_activity("SYSTEM_START", "Advanced System Monitor daemon started.")
+        last_window = ""
+        while self.is_monitoring:
+            time.sleep(15)
+            if psutil:
+                cpu = psutil.cpu_percent(interval=1)
+                mem = psutil.virtual_memory().percent
+                
+                # Check active window
+                active_win = "Unknown"
+                if win32gui:
+                    try:
+                        hwnd = win32gui.GetForegroundWindow()
+                        active_win = win32gui.GetWindowText(hwnd)
+                    except Exception:
+                        pass
+                
+                if active_win and active_win != last_window:
+                    last_window = active_win
+                    self.log_activity("ACTIVE_WINDOW", f"App/Window: {active_win}")
+
+                if cpu >= self.alert_threshold_cpu or mem >= self.alert_threshold_mem:
+                    msg = f"High Resource Alert! CPU: {cpu}%, Memory: {mem}%"
+                    self.log_activity("HIGH_RESOURCE_ALERT", msg)
+                    try:
+                        self.root.after(0, lambda m=msg: messagebox.showwarning("System Resource Alert", m))
+                    except Exception:
+                        pass
+
+    def save_settings(self):
+        try:
+            self.alert_threshold_cpu = float(self.cpu_spin.get())
+            self.alert_threshold_mem = float(self.mem_spin.get())
+            messagebox.showinfo("Success", "Security thresholds updated successfully!")
+            self.log_activity("SETTINGS_UPDATE", f"New Thresholds -> CPU: {self.alert_threshold_cpu}%, MEM: {self.alert_threshold_mem}%")
+        except ValueError:
+            messagebox.showerror("Error", "Please enter valid numbers for thresholds.")
+
+    def simulate_camera(self):
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"security_snapshot_{timestamp}.png"
+        self.log_activity("SECURITY_SNAPSHOT", f"Manual security snapshot triggered: {filename}")
+        messagebox.showinfo("Security Camera", f"Security camera event triggered and logged!\nSaved snapshot file: {filename}")
+        self.refresh_data()
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = SystemMonitorApp(root)
+    root.mainloop()

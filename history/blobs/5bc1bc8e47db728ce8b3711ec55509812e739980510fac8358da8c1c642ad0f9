@@ -1,0 +1,269 @@
+import os
+import sys
+import time
+import datetime
+import sqlite3
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+import ctypes
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
+DB_PATH = "system_monitor.db"
+
+class SystemMonitorApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Elder's Advanced System Activity & Security Monitor")
+        self.root.geometry("1150x700")
+        
+        self.init_db()
+        self.is_monitoring = True
+        
+        # Style
+        style = ttk.Style()
+        style.theme_use("clam")
+        
+        # UI Header
+        title_lbl = tk.Label(root, text="Advanced System Monitor & Activity Tracking Suite", font=("Arial", 16, "bold"), fg="#1e293b")
+        title_lbl.pack(pady=10)
+        
+        # Tabs
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        # Tab 1: Active Processes
+        self.proc_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.proc_frame, text="Active Processes")
+        
+        self.proc_tree = ttk.Treeview(self.proc_frame, columns=("pid", "name", "path", "cpu", "memory"), show="headings")
+        self.proc_tree.heading("pid", text="PID")
+        self.proc_tree.heading("name", text="Process Name")
+        self.proc_tree.heading("path", text="Executable Path")
+        self.proc_tree.heading("cpu", text="CPU %")
+        self.proc_tree.heading("memory", text="Memory %")
+        
+        self.proc_tree.column("pid", width=70, stretch=False)
+        self.proc_tree.column("name", width=180, stretch=False)
+        self.proc_tree.column("path", width=520, stretch=True)
+        self.proc_tree.column("cpu", width=80, stretch=False)
+        self.proc_tree.column("memory", width=80, stretch=False)
+        
+        self.proc_tree.pack(fill=tk.BOTH, expand=True, side=tk.LEFT)
+        
+        proc_scroll = ttk.Scrollbar(self.proc_frame, orient=tk.VERTICAL, command=self.proc_tree.yview)
+        proc_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.proc_tree.configure(yscrollcommand=proc_scroll.set)
+        
+        # Tab 2: Activity Logs
+        self.log_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.log_frame, text="Activity Tracking Logs")
+        
+        self.log_tree = ttk.Treeview(self.log_frame, columns=("id", "timestamp", "activity", "details"), show="headings")
+        self.log_tree.heading("id", text="ID")
+        self.log_tree.heading("timestamp", text="Timestamp")
+        self.log_tree.heading("activity", text="Event Type")
+        self.log_tree.heading("details", text="App & Window Title")
+        
+        self.log_tree.column("id", width=50, stretch=False)
+        self.log_tree.column("timestamp", width=160, stretch=False)
+        self.log_tree.column("activity", width=140, stretch=False)
+        self.log_tree.column("details", width=750, stretch=True)
+        
+        self.log_tree.pack(fill=tk.BOTH, expand=True, side=tk.LEFT)
+        
+        log_scroll = ttk.Scrollbar(self.log_frame, orient=tk.VERTICAL, command=self.log_tree.yview)
+        log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.log_tree.configure(yscrollcommand=log_scroll.set)
+
+        # Controls footer
+        ctrl_frame = ttk.Frame(root)
+        ctrl_frame.pack(fill=tk.X, padx=10, pady=10)
+        
+        refresh_btn = ttk.Button(ctrl_frame, text="Refresh Now", command=self.refresh_data)
+        refresh_btn.pack(side=tk.LEFT, padx=5)
+        
+        cam_btn = ttk.Button(ctrl_frame, text="Simulate Security Snapshot", command=self.simulate_camera)
+        cam_btn.pack(side=tk.LEFT, padx=5)
+        
+        hide_btn = ttk.Button(ctrl_frame, text="Hide to Background", command=self.hide_to_background)
+        hide_btn.pack(side=tk.LEFT, padx=5)
+        
+        self.status_var = tk.StringVar(value="Status: Monitoring Active")
+        status_lbl = tk.Label(ctrl_frame, textvariable=self.status_var, fg="green", font=("Arial", 10, "bold"))
+        status_lbl.pack(side=tk.RIGHT, padx=5)
+        
+        # Initial population
+        self.log_activity("SYSTEM_START", "System Monitor initialized and logging active.")
+        self.refresh_data()
+        
+        # Start background worker
+        self.thread = threading.Thread(target=self.background_monitor, daemon=True)
+        self.thread.start()
+        
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def init_db(self):
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            cursor = conn.cursor()
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS activity_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT,
+                    activity TEXT,
+                    details TEXT
+                )
+            ''')
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print("DB Init Error:", e)
+
+    def log_activity(self, activity, details):
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            cursor = conn.cursor()
+            cursor.execute("INSERT INTO activity_logs (timestamp, activity, details) VALUES (?, ?, ?)",
+                           (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), activity, details))
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print("Log Error:", e)
+
+    def refresh_data(self):
+        try:
+            for item in self.proc_tree.get_children():
+                self.proc_tree.delete(item)
+                
+            if psutil:
+                for p in psutil.process_iter(['pid', 'name', 'exe', 'cpu_percent', 'memory_percent']):
+                    try:
+                        p_info = p.info
+                        pid = p_info.get('pid', '')
+                        name = p_info.get('name', '') or ''
+                        exe = p_info.get('exe', '') or 'N/A'
+                        cpu = p_info.get('cpu_percent', 0.0) or 0.0
+                        mem = p_info.get('memory_percent', 0.0) or 0.0
+                        
+                        self.proc_tree.insert("", tk.END, values=(
+                            pid,
+                            name,
+                            exe,
+                            f"{cpu:.1f}%",
+                            f"{mem:.1f}%"
+                        ))
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, Exception):
+                        pass
+            
+            for item in self.log_tree.get_children():
+                self.log_tree.delete(item)
+                
+            conn = sqlite3.connect(DB_PATH)
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, timestamp, activity, details FROM activity_logs ORDER BY id DESC LIMIT 200")
+            rows = cursor.fetchall()
+            for row in rows:
+                self.log_tree.insert("", tk.END, values=row)
+            conn.close()
+        except Exception as e:
+            print("Refresh Error:", e)
+
+    def background_monitor(self):
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        psapi = ctypes.windll.psapi
+        
+        last_title = ""
+        while self.is_monitoring:
+            time.sleep(1.5)
+            try:
+                hwnd = user32.GetForegroundWindow()
+                if not hwnd:
+                    continue
+                
+                length = user32.GetWindowTextLengthW(hwnd)
+                buff = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buff, length + 1)
+                title = buff.value
+                
+                if not title or title == last_title:
+                    continue
+                
+                last_title = title
+                
+                pid = ctypes.c_ulong(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                
+                proc_name = "Unknown"
+                if pid.value:
+                    PROCESS_QUERY_INFORMATION = 0x0400
+                    PROCESS_VM_READ = 0x0010
+                    h_process = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, False, pid.value)
+                    if h_process:
+                        buf_path = ctypes.create_unicode_buffer(260)
+                        size = ctypes.c_ulong(260)
+                        if psapi.GetModuleFileNameExW(h_process, None, buf_path, size):
+                            proc_name = os.path.basename(buf_path.value)
+                        kernel32.CloseHandle(h_process)
+                
+                if not proc_name or proc_name == "Unknown":
+                    proc_name = "WindowApp"
+                
+                details_text = f"App: {proc_name} - Window: {title}"
+                self.log_activity("WINDOW_FOCUS", details_text)
+                
+                try:
+                    self.root.after(0, self.refresh_data)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+    def simulate_camera(self):
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"security_snapshot_{timestamp}.png"
+        self.log_activity("SECURITY_SNAPSHOT", f"Manual security snapshot triggered: {filename}")
+        messagebox.showinfo("Security Camera", f"Security camera event triggered and logged!\nSaved snapshot file: {filename}")
+        self.refresh_data()
+
+    def hide_to_background(self):
+        self.root.withdraw()
+        self.create_desktop_shortcut()
+
+    def create_desktop_shortcut(self):
+        try:
+            desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+            shortcut_path = os.path.join(desktop, "System Monitor.lnk")
+            script_path = os.path.abspath(__file__)
+            python_path = sys.executable
+            
+            vbs_path = os.path.join(os.path.dirname(script_path), "create_shortcut.vbs")
+            with open(vbs_path, "w") as f:
+                f.write(f'Set oWS = WScript.CreateObject("WScript.Shell")\n')
+                f.write(f'sLinkFile = "{shortcut_path}"\n')
+                f.write(f'Set oLink = oWS.CreateShortcut(sLinkFile)\n')
+                f.write(f'oLink.TargetPath = "{python_path}"\n')
+                f.write(f'oLink.Arguments = "{script_path}"\n')
+                f.write(f'oLink.WorkingDirectory = "{os.path.dirname(script_path)}"\n')
+                f.write(f'oLink.Description = "Elder System Monitor"\n')
+                f.write(f'oLink.Save\n')
+            os.system(f'cscript //nologo "{vbs_path}"')
+            if os.path.exists(vbs_path):
+                os.remove(vbs_path)
+        except Exception:
+            pass
+
+    def on_close(self):
+        if messagebox.askokcancel("Quit", "Do you want to stop monitoring and exit?"):
+            self.is_monitoring = False
+            self.root.destroy()
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = SystemMonitorApp(root)
+    root.mainloop()

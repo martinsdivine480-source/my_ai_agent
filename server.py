@@ -35,6 +35,7 @@ import knowledge
 import modes
 import projectmemory
 import projectrunner
+import telegrambot
 import uploads
 
 HOST = "127.0.0.1"  # this computer only; never change this to 0.0.0.0
@@ -83,7 +84,7 @@ CHAT_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")  # strict: ids become file
 # Log lines that record something the agent (or you, with a button) actually did. They are kept when a
 # chat is summarized for the model.
 ACTION_PREFIXES = ("[tool]", "[ran]", "[fetched]", "[created]", "[tested]", "[restored", "[committed",
-                   "[pushed", "[knowledge", "[task", "[memory")
+                   "[pushed", "[knowledge", "[phone", "[task", "[memory")
 # Log lines that are never shown in the chat, and ones that are kept but hidden.
 NOISE_PREFIXES = ("[waiting for model", "[model replied")
 QUIET_PREFIXES = ("[tool]", "[created]")
@@ -132,6 +133,15 @@ PAGE_HEADERS = {
         "img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'"
     ),
 }
+
+# What the agent is told about a request that arrives through the phone chat (Telegram).
+PHONE_RULES = (
+    "[Phone chat] This message arrives through a phone chat (Telegram). Reply in plain text: short (under "
+    "about 1200 characters), no tables and no headings, one idea per line. From here you can read workspace "
+    "files, search the knowledge base, calculate, manage the to-do list and remember notes. You cannot write "
+    "files, run code, install packages, use the database or ask for approvals: when the user wants that, tell "
+    "them in one sentence to do it at the computer. If a tool is refused, say so plainly."
+)
 
 
 def now_iso() -> str:
@@ -201,6 +211,17 @@ def tool_list_files() -> dict:
     """The list_files tool of the agent, without the internal files of git and other tools."""
     files = [p.relative_to(agent.WORKSPACE).as_posix() for p in iter_workspace_files()]
     return {"files": files[:200], "total": len(files), "truncated": len(files) > 200}
+
+
+_original_read_file = agent.TOOL_FUNCTIONS["read_file"]
+
+
+def phone_safe_read_file(path: str, start: int = 0) -> dict:
+    """read_file as the agent's tool. From the phone, files that look like secrets are never read: what is
+    read is sent to Telegram's servers."""
+    if modes.REMOTE["on"] and gitpanel.is_sensitive(str(path)):
+        return {"error": "Files that look like secrets (.env, keys, credentials) cannot be read from the phone."}
+    return _original_read_file(path, start)
 
 
 # ---------------------------------------------------------------
@@ -602,6 +623,11 @@ def chat_markdown(events: list) -> str:
 # Approval: the agent thread waits here until you click a button
 # ---------------------------------------------------------------
 def web_confirm(name: str, args: dict) -> bool:
+    if modes.REMOTE["on"]:
+        # A request from the phone cannot be approved from the phone: refuse at once instead of showing a
+        # card in the browser that nobody is waiting to answer.
+        push("log", text=f"  [phone] {name} needs your approval at the computer, so it was refused")
+        return False
     text = agent.describe_action(name, args)  # raises if the request is not allowed
     approval_id = uuid.uuid4().hex[:8]
     waiter = threading.Event()
@@ -683,6 +709,53 @@ def run_request(model_text, message: str, use_search: bool, resume: bool = False
         recover_after_failure()
     finally:
         save_current_chat()
+        with state.lock:
+            state.busy = False
+
+
+# ---------------------------------------------------------------
+# Phone (Telegram): a question that arrives from the phone chat
+# ---------------------------------------------------------------
+def phone_info() -> dict:
+    with state.lock:
+        busy = state.busy
+    return {"busy": busy, "model": agent.MODEL, "mode": modes.MODES[agent.get_mode()]["label"],
+            "last_model": agent.LAST_MODEL["name"]}
+
+
+def phone_request(text: str, context: str | None) -> dict:
+    """Answer one question that arrived through Telegram. It shares the browser's 'busy' lock (the agent
+    handles one request at a time), uses only the phone tools, and can never ask for an approval.
+    Returns {"text": ...}, {"busy": True} or {"error": ...}."""
+    with state.lock:
+        if state.busy:
+            return {"busy": True}
+        if agent.can_resume():
+            return {"error": "A request at the computer was interrupted and is waiting to be continued. "
+                             "Press Try again there first."}
+        state.busy = True
+    push("log", text="  [phone] " + " ".join(text.split())[:100])
+    focus_before = list(agent.FOCUS_PROJECTS["names"])
+    started = time.time()
+    modes.REMOTE["on"] = True
+    try:
+        header = PHONE_RULES + (("\n\n" + context) if context else "")
+        model_input = header + "\n\nNew message from the user (phone):\n" + text
+        reply = agent.ask(model_input, None, False, user_message=text)
+        answer = reply.output_text or ""
+        push("log", text=f"  [phone] answered in {time.time() - started:.0f}s ({len(answer)} characters)")
+        return {"text": answer}
+    except agent.Cancelled:
+        agent.clear_pending()  # a phone request is never continued from the browser
+        push("log", text="  [phone] stopped at the computer")
+        return {"error": "The request was stopped at the computer."}
+    except Exception as e:
+        agent.clear_pending()
+        push("log", text="  [phone] failed: " + str(e)[:120])
+        return {"error": "The agent could not answer (" + str(e)[:160] + ")."}
+    finally:
+        modes.REMOTE["on"] = False
+        agent.FOCUS_PROJECTS["names"] = focus_before
         with state.lock:
             state.busy = False
 
@@ -1219,6 +1292,7 @@ def get_state():
         "login_on": REQUIRE_LOGIN,
         "routing": agent.get_routing(),
         "fallback_models": agent.FALLBACK_MODELS,
+        "phone": telegrambot.status(),
     }
 
 
@@ -2383,6 +2457,8 @@ def main():
     agent.FILE_HANDLER = announce_file
     # The agent's own file list should skip the internal files of git and other tools, like the Files panel.
     agent.TOOL_FUNCTIONS["list_files"] = tool_list_files
+    # From the phone, files that look like secrets are never read.
+    agent.TOOL_FUNCTIONS["read_file"] = phone_safe_read_file
 
     url = f"http://127.0.0.1:{PORT}"
     print(f"Agent web interface running at {url}")
@@ -2393,6 +2469,15 @@ def main():
         creds = env_credentials()
         if creds and len(creds["password"]) < 6:
             print("  [warning] your password is shorter than 6 characters. A longer one is safer.")
+
+    phone = telegrambot.start(phone_request, phone_info)
+    if phone.get("configured") and not phone.get("error"):
+        if phone.get("allowed"):
+            print(f"Telegram: starting the bot ({phone['allowed']} allowed chat(s)).")
+        else:
+            print("Telegram: no TELEGRAM_ALLOWED_CHAT_IDS in .env yet. Send /start to your bot to see your chat id, "
+                  "add it to .env and restart.")
+
     print("Keep this window open. Press Ctrl+C here to stop it.")
     threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

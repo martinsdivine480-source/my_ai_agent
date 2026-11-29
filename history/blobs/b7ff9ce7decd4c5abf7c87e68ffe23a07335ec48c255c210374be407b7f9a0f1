@@ -1,0 +1,218 @@
+import os
+import sys
+import time
+import datetime
+import sqlite3
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+import ctypes
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
+DB_NAME = "system_monitor.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS activity_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT,
+            event_type TEXT,
+            details TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+class SystemMonitorApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Elder's Advanced System Activity & Security Monitor")
+        self.root.geometry("1050x650")
+        
+        init_db()
+        
+        # Header title
+        title_lbl = tk.Label(root, text="Advanced System Monitor & Activity Tracking Suite", font=("Arial", 16, "bold"), fg="#113355")
+        title_lbl.pack(pady=10)
+        
+        # Notebook for tabs
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        
+        # Tab 1: Active Processes
+        self.tab_processes = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_processes, text="Active Processes")
+        self.setup_processes_tab()
+        
+        # Tab 2: Activity Logs (Root/Path column removed, details expanded)
+        self.tab_activity = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_activity, text="Activity & Path Tracking Logs")
+        self.setup_activity_tab()
+        
+        # Bottom Control & Status Frame
+        bottom_frame = tk.Frame(root)
+        bottom_frame.pack(fill=tk.X, padx=10, pady=10)
+        
+        self.btn_refresh = ttk.Button(bottom_frame, text="Refresh Now", command=self.refresh_data)
+        self.btn_refresh.pack(side=tk.LEFT, padx=5)
+        
+        self.btn_snapshot = ttk.Button(bottom_frame, text="Simulate Security Snapshot", command=self.simulate_snapshot)
+        self.btn_snapshot.pack(side=tk.LEFT, padx=5)
+        
+        self.btn_hide = ttk.Button(bottom_frame, text="Hide to Background", command=self.hide_to_background)
+        self.btn_hide.pack(side=tk.LEFT, padx=5)
+        
+        self.status_lbl = tk.Label(bottom_frame, text="Status: Monitoring Active", fg="green", font=("Arial", 10, "bold"))
+        self.status_lbl.pack(side=tk.RIGHT, padx=5)
+        
+        self.is_running = True
+        self.monitor_thread = threading.Thread(target=self.background_monitor, daemon=True)
+        self.monitor_thread.start()
+        
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        
+        self.log_event("SYSTEM_START", "System Monitor initialized and logging active.")
+        self.refresh_data()
+
+    def setup_processes_tab(self):
+        columns = ("PID", "Process Name", "CPU %", "Memory %", "Executable Path")
+        self.tree_processes = ttk.Treeview(self.tab_processes, columns=columns, show="headings")
+        for col in columns:
+            self.tree_processes.heading(col, text=col)
+        self.tree_processes.column("PID", width=80, stretch=False)
+        self.tree_processes.column("Process Name", width=180, stretch=False)
+        self.tree_processes.column("CPU %", width=80, stretch=False)
+        self.tree_processes.column("Memory %", width=90, stretch=False)
+        self.tree_processes.column("Executable Path", width=550, stretch=True)
+        
+        scrollbar = ttk.Scrollbar(self.tab_processes, orient=tk.VERTICAL, command=self.tree_processes.yview)
+        self.tree_processes.configure(yscroll=scrollbar.set)
+        
+        self.tree_processes.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+    def setup_activity_tab(self):
+        columns = ("ID", "Timestamp", "Event Type", "Window / Details")
+        self.tree_activity = ttk.Treeview(self.tab_activity, columns=columns, show="headings")
+        for col in columns:
+            self.tree_activity.heading(col, text=col)
+        self.tree_activity.column("ID", width=60, stretch=False)
+        self.tree_activity.column("Timestamp", width=160, stretch=False)
+        self.tree_activity.column("Event Type", width=140, stretch=False)
+        self.tree_activity.column("Window / Details", width=650, stretch=True)
+        
+        scrollbar = ttk.Scrollbar(self.tab_activity, orient=tk.VERTICAL, command=self.tree_activity.yview)
+        self.tree_activity.configure(yscroll=scrollbar.set)
+        
+        self.tree_activity.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+    def log_event(self, event_type, details):
+        try:
+            timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            conn = sqlite3.connect(DB_NAME)
+            cursor = conn.cursor()
+            cursor.execute("INSERT INTO activity_logs (timestamp, event_type, details) VALUES (?, ?, ?)",
+                           (timestamp, event_type, details))
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+
+    def get_active_window_info(self):
+        try:
+            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+            buff = ctypes.create_unicode_buffer(length + 1)
+            ctypes.windll.user32.GetWindowTextW(hwnd, buff, length + 1)
+            title = buff.value
+            
+            pid = ctypes.c_ulong()
+            ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            
+            process_name = "Unknown"
+            if psutil and pid.value:
+                try:
+                    p = psutil.Process(pid.value)
+                    process_name = p.name()
+                except Exception:
+                    pass
+            return process_name, title
+        except Exception:
+            return "Unknown", "Unknown"
+
+    def background_monitor(self):
+        last_title = ""
+        while self.is_running:
+            try:
+                app_name, title = self.get_active_window_info()
+                if title and title != last_title:
+                    last_title = title
+                    details = f"App: {app_name} - Window: {title}"
+                    self.log_event("WINDOW_FOCUS", details)
+            except Exception:
+                pass
+            time.sleep(1.5)
+
+    def refresh_data(self):
+        if not self.is_running:
+            return
+            
+        try:
+            # Refresh Activity Logs
+            for row in self.tree_activity.get_children():
+                self.tree_activity.delete(row)
+                
+            conn = sqlite3.connect(DB_NAME)
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, timestamp, event_type, details FROM activity_logs ORDER BY id DESC LIMIT 150")
+            for row in cursor.fetchall():
+                self.tree_activity.insert("", tk.END, values=row)
+            conn.close()
+            
+            # Refresh Active Processes
+            for row in self.tree_processes.get_children():
+                self.tree_processes.delete(row)
+                
+            if psutil:
+                for p in psutil.process_iter(['pid', 'name', 'exe', 'cpu_percent', 'memory_percent']):
+                    try:
+                        info = p.info
+                        pid = info.get('pid', '')
+                        name = info.get('name', '')
+                        exe = info.get('exe', '') or 'N/A'
+                        cpu = f"{info.get('cpu_percent', 0.0)}%"
+                        mem = f"{round(info.get('memory_percent', 0.0), 2)}%"
+                        self.tree_processes.insert("", tk.END, values=(pid, name, cpu, mem, exe))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def simulate_snapshot(self):
+        try:
+            self.log_event("SECURITY_SNAPSHOT", "Manual security snapshot simulated successfully.")
+            self.refresh_data()
+            messagebox.showinfo("Snapshot", "Security snapshot logged successfully.")
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+
+    def hide_to_background(self):
+        self.root.withdraw()
+        messagebox.showinfo("Background Mode", "System Monitor is running in the background. Search for 'System Monitor' on your desktop or start menu to reopen.")
+
+    def on_close(self):
+        if messagebox.askokcancel("Quit", "Do you want to completely stop System Monitor?"):
+            self.is_running = False
+            self.root.destroy()
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = SystemMonitorApp(root)
+    root.mainloop()

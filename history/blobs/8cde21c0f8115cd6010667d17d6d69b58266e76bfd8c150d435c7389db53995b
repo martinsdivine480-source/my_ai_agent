@@ -1,0 +1,152 @@
+import os
+import sys
+import time
+import datetime
+import sqlite3
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+import ctypes
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
+DB_NAME = "system_monitor.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS activity_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT,
+            event_type TEXT,
+            details TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+class SystemMonitorApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("System Monitor")
+        self.root.geometry("850x550")
+        init_db()
+        
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        self.tab_activity = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_activity, text="Activity & Window Logs")
+        
+        cols1 = ("Time", "Event", "Details")
+        self.tree_activity = ttk.Treeview(self.tab_activity, columns=cols1, show="headings")
+        for c in cols1:
+            self.tree_activity.heading(c, text=c)
+        self.tree_activity.column("Time", width=150, stretch=False)
+        self.tree_activity.column("Event", width=120, stretch=False)
+        self.tree_activity.column("Details", width=550, stretch=True)
+        self.tree_activity.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        
+        self.tab_processes = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_processes, text="Active Processes")
+        
+        cols2 = ("PID", "Process Name", "CPU %", "Memory %")
+        self.tree_processes = ttk.Treeview(self.tab_processes, columns=cols2, show="headings")
+        for c in cols2:
+            self.tree_processes.heading(c, text=c)
+        self.tree_processes.column("PID", width=100, stretch=False)
+        self.tree_processes.column("Process Name", width=350, stretch=True)
+        self.tree_processes.column("CPU %", width=120, stretch=False)
+        self.tree_processes.column("Memory %", width=120, stretch=False)
+        self.tree_processes.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        
+        ctrl = ttk.Frame(root)
+        ctrl.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Button(ctrl, text="Hide to Background", command=self.hide_bg).pack(side=tk.LEFT, padx=5)
+        
+        self.is_running = True
+        threading.Thread(target=self.monitor_loop, daemon=True).start()
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.refresh_ui()
+
+    def get_win(self):
+        try:
+            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+            buff = ctypes.create_unicode_buffer(length + 1)
+            ctypes.windll.user32.GetWindowTextW(hwnd, buff, length + 1)
+            title = buff.value
+            pid = ctypes.c_ulong()
+            ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            name = "Unknown"
+            if psutil and pid.value:
+                try:
+                    name = psutil.Process(pid.value).name()
+                except:
+                    pass
+            return name, title
+        except:
+            return "Unknown", "Unknown"
+
+    def monitor_loop(self):
+        last_title = ""
+        while self.is_running:
+            try:
+                name, title = self.get_win()
+                if title and title != last_title:
+                    last_title = title
+                    details = f"App: {name} - Window: {title}"
+                    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    conn = sqlite3.connect(DB_NAME)
+                    c = conn.cursor()
+                    c.execute("INSERT INTO activity_logs (timestamp, event_type, details) VALUES (?, ?, ?)",
+                              (ts, "App Switch", details))
+                    conn.commit()
+                    conn.close()
+            except:
+                pass
+            time.sleep(2)
+
+    def refresh_ui(self):
+        if not self.is_running:
+            return
+        try:
+            for r in self.tree_activity.get_children():
+                self.tree_activity.delete(r)
+            conn = sqlite3.connect(DB_NAME)
+            c = conn.cursor()
+            c.execute("SELECT timestamp, event_type, details FROM activity_logs ORDER BY id DESC LIMIT 100")
+            for row in c.fetchall():
+                self.tree_activity.insert("", tk.END, values=row)
+            conn.close()
+            
+            for r in self.tree_processes.get_children():
+                self.tree_processes.delete(r)
+            if psutil:
+                for p in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent']):
+                    try:
+                        info = p.info
+                        self.tree_processes.insert("", tk.END, values=(info.get('pid'), info.get('name'), f"{info.get('cpu_percent', 0)}%", f"{round(info.get('memory_percent', 0), 2)}%"))
+                    except:
+                        pass
+        except:
+            pass
+        self.root.after(3000, self.refresh_ui)
+
+    def hide_bg(self):
+        self.root.withdraw()
+        messagebox.showinfo("Background Mode", "System Monitor is running in the background.")
+
+    def on_close(self):
+        if messagebox.askokcancel("Quit", "Stop System Monitor?"):
+            self.is_running = False
+            self.root.destroy()
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    SystemMonitorApp(root)
+    root.mainloop()

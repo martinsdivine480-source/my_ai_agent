@@ -1,0 +1,14 @@
+import time
+from datetime import datetime
+import subprocess
+
+target_time = "14:16"
+while True:
+    current_time = datetime.now().strftime("%H:%M")
+    if current_time >= target_time:
+        print(f"Target time {target_time} reached at {current_time}.")
+        break
+    time.sleep(2)
+
+result = subprocess.run(["taskkill", "/f", "/im", "tradingview.exe"], capture_output=True, text=True)
+print("Closed TradingView:", result.stdout.strip())

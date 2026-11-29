@@ -57,5 +57,63 @@
       "search_images": 7
     },
     "fallbacks": 4
+  },
+  "2026-11-20": {
+    "requests": 94,
+    "models": {
+      "gemini-3.5-flash-lite": 94
+    },
+    "tool_calls": 56,
+    "tools": {
+      "search_images": 15,
+      "create_svg": 1,
+      "write_file": 14,
+      "run_python": 15,
+      "remember": 1,
+      "get_current_time": 4,
+      "create_docx": 2,
+      "list_tasks": 1,
+      "knowledge_add": 1,
+      "knowledge_search": 1,
+      "create_pdf": 1
+    }
+  },
+  "2026-11-21": {
+    "requests": 9,
+    "models": {
+      "gemini-3.5-flash-lite": 9
+    },
+    "tool_calls": 4,
+    "tools": {
+      "write_file": 2,
+      "run_python": 2
+    }
+  },
+  "2026-11-22": {
+    "requests": 19,
+    "models": {
+      "gemini-3.5-flash-lite": 19
+    },
+    "tool_calls": 8,
+    "tools": {
+      "write_file": 8
+    }
+  },
+  "2026-11-25": {
+    "requests": 89,
+    "models": {
+      "gemini-3.5-flash-lite": 89
+    },
+    "tool_calls": 38,
+    "tools": {
+      "calculate": 1,
+      "get_current_time": 5,
+      "add_task": 1,
+      "list_files": 1,
+      "install_packages": 5,
+      "write_file": 24,
+      "run_python": 1
+    },
+    "fallbacks": 6
   }
 }

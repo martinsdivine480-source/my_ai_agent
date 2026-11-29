@@ -1,0 +1,55 @@
+import os
+import sys
+import time
+import datetime
+import sqlite3
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+import psutil
+
+DB_PATH = "system_monitor.db"
+
+class SystemMonitorApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Elder's System Monitor")
+        self.root.geometry("1000x600")
+        
+        # Style
+        style = ttk.Style()
+        style.theme_use("clam")
+        
+        # Tabs
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        # Tab 1: Active Processes
+        self.proc_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.proc_frame, text="Active Processes")
+        
+        self.proc_tree = ttk.Treeview(self.proc_frame, columns=("pid", "name", "cpu"), show="headings")
+        self.proc_tree.heading("pid", text="PID")
+        self.proc_tree.heading("name", text="Process Name")
+        self.proc_tree.heading("cpu", text="CPU %")
+        self.proc_tree.pack(fill=tk.BOTH, expand=True, side=tk.LEFT)
+        
+        proc_scroll = ttk.Scrollbar(self.proc_frame, orient=tk.VERTICAL, command=self.proc_tree.yview)
+        proc_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.proc_tree.configure(yscrollcommand=proc_scroll.set)
+        
+        # Populate immediately
+        self.load_processes()
+
+    def load_processes(self):
+        try:
+            for p in psutil.process_iter(['pid', 'name', 'cpu_percent']):
+                info = p.info
+                self.proc_tree.insert("", tk.END, values=(info['pid'], info['name'], f"{info['cpu_percent'] or 0.0}%"))
+        except Exception as e:
+            print("Error:", e)
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = SystemMonitorApp(root)
+    root.mainloop()

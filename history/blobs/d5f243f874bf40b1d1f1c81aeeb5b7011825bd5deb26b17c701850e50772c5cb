@@ -1,0 +1,18 @@
+import subprocess
+import os
+
+db_name = "ai_diagnosis"
+output_file = "ai_diagnosis_backup.sql"
+mysqldump_path = r"C:\xampp\mysql\bin\mysqldump.exe"
+
+if not os.path.exists(mysqldump_path):
+    print(f"mysqldump not found at {mysqldump_path}")
+else:
+    cmd = [mysqldump_path, "-u", "root", db_name]
+    print(f"Running: {' '.join(cmd)}")
+    with open(output_file, "w") as f:
+        result = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, text=True)
+    if result.returncode == 0:
+        print(f"SUCCESS: Exported to {output_file}")
+    else:
+        print(f"ERROR: {result.stderr}")
