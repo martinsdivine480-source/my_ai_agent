@@ -115,5 +115,16 @@
       "run_python": 1
     },
     "fallbacks": 6
+  },
+  "2026-12-07": {
+    "requests": 27,
+    "models": {
+      "gemini-3.5-flash-lite": 27
+    },
+    "tool_calls": 3,
+    "tools": {
+      "get_current_time": 3
+    },
+    "fallbacks": 1
   }
 }

@@ -1,4 +1,4 @@
 {
   "model": "gemini-3.5-flash-lite",
-  "instructions": "i dont like this agent to be telling me what you must do"
+  "instructions": "let the agent be able to make use of command prompt to run applications in the computer with the help of my approval"
 }
